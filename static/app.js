@@ -70,9 +70,15 @@ async function refreshHealthAndMetrics() {
     const mcpGw = h.gateways?.mcp_gateway;
     pills.push(`<span class="pill ${aiGw?.online ? "ok" : "bad"}">AI网关 :8009</span>`);
     pills.push(`<span class="pill ${mcpGw?.online ? "ok" : "bad"}">MCP网关 :8010</span>`);
+    const shortNames = {
+      ShoppingGuideAssistant: "选品导购 :5005",
+      PricingInventoryAssistant: "库存算价 :5006",
+      LiveComplianceAssistant: "直播合规 :5007",
+    };
     (h.services || []).forEach((s) => {
       const ok = s.a2a_online && s.mcp_online;
-      pills.push(`<span class="pill ${ok ? "ok" : "bad"}">${s.display_name.slice(0, 6)}</span>`);
+      const label = shortNames[s.agent_name] || s.display_name;
+      pills.push(`<span class="pill ${ok ? "ok" : "bad"}">${label}</span>`);
     });
     document.getElementById("infraPills").innerHTML = pills.join("");
 

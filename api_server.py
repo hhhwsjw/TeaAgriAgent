@@ -52,9 +52,12 @@ class ClearRequest(BaseModel):
 
 async def _probe_json(client: httpx.AsyncClient, url: str):
     try:
-        resp = await client.get(url, timeout=1.8)
+        resp = await client.get(url, timeout=2.0)
         if resp.status_code == 200:
-            return True, resp.json()
+            try:
+                return True, resp.json()
+            except Exception:
+                return True, {}
     except Exception:
         pass
     return False, {}
