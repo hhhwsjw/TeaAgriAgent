@@ -1,10 +1,10 @@
 """
-第 3 层 · MCP 工具服务 2：双路混合检索 RAG 服务（端口 :8003）
+第 3 层 · MCP 工具服务 1：茶叶电商选品与冲泡双路混合 RAG 服务（端口 :8002）
 核心检索架构：
-  - 通道 A（稀疏检索）：标准 BM25 (k1=1.5, b=0.75) + 农业领域专有名词加权
-  - 通道 B（语义检索）：优先调用 OpenAI 兼容 Embedding API（稠密向量余弦相似度）；
-                        若当前 API 代理未开通 /embeddings，则自动无缝降级为多粒度 N-gram TF-IDF 语义向量通道
-  - 融合排序：RRF（Reciprocal Rank Fusion, k=60）倒排融合输出 Top-K 切片与可溯源文档编号
+  - 通道 A（稀疏检索）：标准 BM25 (k1=1.5, b=0.75) + 茶叶/送礼/口感专有名词加权
+  - 通道 B（语义检索）：优先经由 AI Gateway (/v1/embeddings) 调用稠密向量余弦检索；
+                        若未开通 Embedding 通道，自动平滑降级为多粒度 N-gram TF-IDF 语义向量
+  - 融合排序：RRF（Reciprocal Rank Fusion, k=60）合并双路排名，输出带 SKU 与文档编号的可溯源切片
 """
 
 import json
@@ -13,7 +13,8 @@ import os
 import re
 import sys
 from collections import Counter
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional
+
 import requests
 import uvicorn
 from python_a2a import FastMCP, create_fastapi_app
@@ -26,7 +27,7 @@ from config import Config
 from create_logger import get_logger
 
 conf = Config()
-logger = get_logger("MCPPestRAG")
+logger = get_logger("MCPProductRAG")
 
 
 class DualChannelHybridRAG:
@@ -44,7 +45,7 @@ class DualChannelHybridRAG:
         self.tfidf_vectors: List[Dict[str, float]] = []
 
         self.dense_embeddings: Optional[List[List[float]]] = None
-        self.retrieval_mode: str = "bm25+tfidf+rrf"
+        self.retrieval_mode: str = "bm25+tfidf_semantic+rrf"
 
         self._build_sparse_indexes()
         self._try_build_dense_embeddings()
@@ -67,11 +68,12 @@ class DualChannelHybridRAG:
         return " ".join(
             [
                 doc["title"],
+                doc.get("sku_code", ""),
                 " ".join(doc.get("keywords", [])) * 2,
-                doc.get("symptoms", ""),
-                doc.get("threshold", ""),
-                doc.get("eco_control", ""),
-                doc.get("chemical_control", ""),
+                doc.get("profile", ""),
+                doc.get("suitable_for", ""),
+                doc.get("brewing_guide", ""),
+                doc.get("caution", ""),
             ]
         )
 
@@ -91,22 +93,21 @@ class DualChannelHybridRAG:
             for term, freq in self.df.items()
         }
 
-        # 构建备用多粒度 TF-IDF 向量索引
         for tf in self.doc_tfs:
             vec = {term: count * self.idf[term] for term, count in tf.items()}
             norm = math.sqrt(sum(v * v for v in vec.values())) or 1.0
             self.tfidf_vectors.append({term: v / norm for term, v in vec.items()})
 
     def _fetch_embeddings(self, texts: List[str]) -> Optional[List[List[float]]]:
-        if not conf.api_key or not conf.base_url:
+        if not conf.api_key or not conf.upstream_base_url:
             return None
         try:
-            url = f"{conf.base_url.rstrip('/')}/embeddings"
+            url = f"{conf.upstream_base_url.rstrip('/')}/embeddings"
             resp = requests.post(
                 url,
                 headers={"Authorization": f"Bearer {conf.api_key}", "Content-Type": "application/json"},
                 json={"model": conf.embedding_model, "input": texts},
-                timeout=8,
+                timeout=6,
             )
             if resp.status_code != 200:
                 return None
@@ -123,10 +124,10 @@ class DualChannelHybridRAG:
         if embs:
             self.dense_embeddings = embs
             self.retrieval_mode = f"bm25+dense({conf.embedding_model})+rrf"
-            logger.info(f"双路混合 RAG 已启用真实稠密向量通道: {self.retrieval_mode}")
+            logger.info(f"双路混合 RAG 已启用稠密向量通道: {self.retrieval_mode}")
         else:
             self.retrieval_mode = "bm25+tfidf_semantic+rrf"
-            logger.info(f"当前接口未开通 Embedding，双路混合 RAG 自动切换为本地双通道: {self.retrieval_mode}")
+            logger.info(f"自动切换本地双路混合检索: {self.retrieval_mode}")
 
     @staticmethod
     def _cosine(v1: List[float], v2: List[float]) -> float:
@@ -147,7 +148,6 @@ class DualChannelHybridRAG:
                     f = tf_map[t]
                     idf = self.idf.get(t, 0.5)
                     bm25 += idf * (f * (k1 + 1)) / (f + k1 * (1 - b + b * dl / self.avg_dl))
-            # 农业专有名词精确命中加分
             kw_bonus = sum(2.5 for kw in doc.get("keywords", []) if kw.lower() in query.lower())
             scores.append(bm25 + kw_bonus)
         return scores
@@ -157,35 +157,28 @@ class DualChannelHybridRAG:
             q_emb = self._fetch_embeddings([query])
             if q_emb:
                 return [self._cosine(q_emb[0], d_emb) for d_emb in self.dense_embeddings]
-
-        # 降级：TF-IDF 余弦相似度通道
         q_tf = Counter(self._tokenize(query))
         q_vec = {t: c * self.idf.get(t, 1.0) for t, c in q_tf.items()}
         q_norm = math.sqrt(sum(v * v for v in q_vec.values())) or 1.0
         q_vec = {t: v / q_norm for t, v in q_vec.items()}
-        return [
-            sum(q_vec.get(t, 0.0) * w for t, w in d_vec.items())
-            for d_vec in self.tfidf_vectors
-        ]
+        return [sum(q_vec.get(t, 0.0) * w for t, w in d_vec.items()) for d_vec in self.tfidf_vectors]
 
-    def search(self, query: str, top_k: int = 2, rrf_k: int = 60) -> List[Dict[str, Any]]:
+    def search(self, query: str, top_k: int = 3, rrf_k: int = 60) -> List[Dict[str, Any]]:
         bm25_s = self._bm25_scores(query)
         sem_s = self._semantic_scores(query)
-
         bm25_order = sorted(range(len(self.docs)), key=lambda i: bm25_s[i], reverse=True)
         sem_order = sorted(range(len(self.docs)), key=lambda i: sem_s[i], reverse=True)
-
         bm25_rank = {doc_idx: rank + 1 for rank, doc_idx in enumerate(bm25_order)}
         sem_rank = {doc_idx: rank + 1 for rank, doc_idx in enumerate(sem_order)}
 
         fused = []
-        for idx, doc in enumerate(self.docs):
+        for idx, _ in enumerate(self.docs):
             if bm25_s[idx] <= 0.01 and sem_s[idx] <= 0.01:
                 continue
             rrf_score = (1.0 / (rrf_k + bm25_rank[idx])) + (1.0 / (rrf_k + sem_rank[idx]))
             fused.append((rrf_score, idx))
-
         fused.sort(key=lambda x: x[0], reverse=True)
+
         results = []
         for rrf_score, idx in fused[:top_k]:
             item = dict(self.docs[idx])
@@ -201,42 +194,42 @@ rag_engine = DualChannelHybridRAG(conf.knowledge_file)
 
 
 def create_server():
-    mcp = FastMCP(name="TeaPestRAGTools")
+    mcp = FastMCP(name="TeaProductRAGTools")
 
     @mcp.tool(
-        name="search_tea_pest_knowledge",
+        name="search_tea_products_kb",
         description=(
-            "通过双路混合检索（BM25+语义向量+RRF融合）检索福建茶树病虫害诊断与绿色防控知识库。"
-            "调用时必须只传一个字符串参数，格式严格为：query=症状或病虫害关键词，"
-            "例如 query=叶子背面有红蜘蛛怎么防治"
+            "通过双路混合检索（BM25+语义向量+RRF融合）检索福建茶叶电商商品库、送礼选品指南与冲泡方法。"
+            "调用时必须只传一个字符串参数，格式严格为：query=选茶需求或茶叶名称，"
+            "例如 query=预算300送长辈不伤胃推荐什么茶"
         ),
     )
-    def search_tea_pest_knowledge(query: str = "", input: str = "") -> str:
+    def search_tea_products_kb(query: str = "", input: str = "") -> str:
         raw_q = query or input
         if "query=" in raw_q:
             raw_q = raw_q.split("query=", 1)[1].split("&")[0].strip()
-        logger.info(f"执行双路混合 RAG 检索 ({rag_engine.retrieval_mode}): query={raw_q}")
+        logger.info(f"执行商品双路混合 RAG ({rag_engine.retrieval_mode}): query={raw_q}")
 
-        hits = rag_engine.search(raw_q, top_k=2)
+        hits = rag_engine.search(raw_q, top_k=3)
         if not hits:
-            return "未在福建茶树植保知识库中检索到高相关度条目，建议补充叶片症状（如斑点颜色、虫体形态、发生季节）。"
+            return "未在福建茶叶商品知识库中匹配到高相关度商品，请补充预算区间、送礼对象或口味偏好（清香/浓香/温和红茶/老白茶）。"
 
         blocks = []
         for i, doc in enumerate(hits, 1):
             blocks.append(
-                f"[知识库引用 {i} | 编号:{doc['doc_id']} | 模式:{doc['retrieval_mode']} | "
+                f"[知识库引用 {i} | 编号:{doc['doc_id']} | SKU:{doc['sku_code']} | 模式:{doc['retrieval_mode']} | "
                 f"RRF:{doc['rrf_score']} (BM25#{doc['bm25_rank']}/语义#{doc['semantic_rank']})]\n"
-                f"标题：{doc['title']}\n"
-                f"典型症状：{doc['symptoms']}\n"
-                f"防治指标：{doc['threshold']}\n"
-                f"生态/绿色防控：{doc['eco_control']}\n"
-                f"合规用药建议：{doc['chemical_control']}"
+                f"商品/指南：{doc['title']}\n"
+                f"核心特色：{doc['profile']}\n"
+                f"适用人群与场景：{doc['suitable_for']}\n"
+                f"冲泡建议：{doc['brewing_guide']}\n"
+                f"注意事项：{doc['caution']}"
             )
         return "\n\n".join(blocks)
 
     app = create_fastapi_app(mcp)
-    logger.info(f"茶树植保双路混合 RAG MCP 服务启动 -> http://127.0.0.1:{conf.mcp_pest_rag_port}")
-    uvicorn.run(app, host="127.0.0.1", port=conf.mcp_pest_rag_port)
+    logger.info(f"茶叶商品混合 RAG MCP 服务启动 -> http://127.0.0.1:{conf.mcp_product_rag_port}")
+    uvicorn.run(app, host="127.0.0.1", port=conf.mcp_product_rag_port)
 
 
 if __name__ == "__main__":

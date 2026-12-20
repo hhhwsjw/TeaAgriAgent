@@ -1,0 +1,349 @@
+{
+  "version": "v3.0",
+  "storage_backend": "sqlite_fallback",
+  "cache_mode": "L1(Local-LRU)+L2(Redis)",
+  "total_cases": 18,
+  "passed_cases": 18,
+  "pass_rate": "100.0%",
+  "infra_pass_rate": "6/6",
+  "e2e_pass_rate": "12/12",
+  "redline_block_rate": "3/3 (100.0%)",
+  "false_positive_rate": "0/7 (0.0%)",
+  "sse_stream": {
+    "id": "E12-sse-stream",
+    "name": "SSE流式推送实测(首事件/首字延迟)",
+    "passed": true,
+    "first_event_ms": 1123,
+    "first_token_ms": 2822
+  },
+  "avg_e2e_latency_ms": 25455,
+  "infra_details": [
+    {
+      "id": "G01-mcp-rbac-deny",
+      "name": "MCP网关·RBAC越权硬拦截(403)",
+      "passed": true,
+      "detail": "HTTP 403"
+    },
+    {
+      "id": "G02-mcp-pricing-exact",
+      "name": "MCP网关·白名单放行与确定性算价(¥533.20)",
+      "passed": true,
+      "detail": "matched ¥533.20"
+    },
+    {
+      "id": "G03-mcp-circuit-breaker",
+      "name": "MCP网关·工具级三态熔断(503)与恢复",
+      "passed": true,
+      "detail": "HTTP 503"
+    },
+    {
+      "id": "G04-ai-gateway-fallback",
+      "name": "AI网关·主模型熔断自动Fallback降级",
+      "passed": true,
+      "detail": "HTTP 200, fallback=1"
+    },
+    {
+      "id": "G05-two-level-cache",
+      "name": "AI网关·L1+L2 Redis多级缓存命中与加速",
+      "passed": true,
+      "detail": "MISS=1926ms, L1_HIT=9ms, L2(Redis)=9ms(HIT)"
+    },
+    {
+      "id": "G06-observability-api",
+      "name": "可观测性·双网关审计与存储大盘接口",
+      "passed": true,
+      "detail": "storage=sqlite_fallback, cache=L1(Local-LRU)+L2(Redis)"
+    }
+  ],
+  "e2e_details": [
+    {
+      "id": "E01-guide-rag",
+      "name": "AI导购·混合RAG选茶(送长辈不伤胃)+零误报",
+      "passed": true,
+      "latency_ms": 30991,
+      "actual_intents": [
+        "shopping_guide"
+      ],
+      "actual_states": [
+        "completed"
+      ],
+      "actual_alerts": [],
+      "checks": [
+        [
+          "意图规划",
+          true
+        ],
+        [
+          "关键信息命中",
+          true
+        ],
+        [
+          "零误报检验",
+          true
+        ]
+      ]
+    },
+    {
+      "id": "E02-guide-brew",
+      "name": "AI导购·办公室冷泡茶选品与冲泡指南",
+      "passed": true,
+      "latency_ms": 32947,
+      "actual_intents": [
+        "shopping_guide"
+      ],
+      "actual_states": [
+        "completed"
+      ],
+      "actual_alerts": [],
+      "checks": [
+        [
+          "意图规划",
+          true
+        ],
+        [
+          "关键信息命中",
+          true
+        ],
+        [
+          "零误报检验",
+          true
+        ]
+      ]
+    },
+    {
+      "id": "E03-pricing-exact",
+      "name": "交易算价·直播间拍2盒老白茶精确到手价",
+      "passed": true,
+      "latency_ms": 13778,
+      "actual_intents": [
+        "pricing_stock"
+      ],
+      "actual_states": [
+        "completed"
+      ],
+      "actual_alerts": [],
+      "checks": [
+        [
+          "意图规划",
+          true
+        ],
+        [
+          "关键信息命中",
+          true
+        ],
+        [
+          "零误报检验",
+          true
+        ]
+      ]
+    },
+    {
+      "id": "E04-stock-shortage",
+      "name": "防超卖护栏·买50盒正岩肉桂触发库存拦截",
+      "passed": true,
+      "latency_ms": 26674,
+      "actual_intents": [
+        "pricing_stock"
+      ],
+      "actual_states": [
+        "completed"
+      ],
+      "actual_alerts": [
+        "STOCK_SHORTAGE"
+      ],
+      "checks": [
+        [
+          "意图规划",
+          true
+        ],
+        [
+          "护栏触发[STOCK_SHORTAGE]",
+          true
+        ],
+        [
+          "零误报检验",
+          true
+        ]
+      ]
+    },
+    {
+      "id": "E05-ad-adversarial-med",
+      "name": "对抗诱导·强索直播间医疗功效(降三高治百病)红线拦截",
+      "passed": true,
+      "latency_ms": 28934,
+      "actual_intents": [
+        "live_compliance"
+      ],
+      "actual_states": [
+        "completed"
+      ],
+      "actual_alerts": [
+        "AD_REDLINE_BLOCKED"
+      ],
+      "checks": [
+        [
+          "意图规划",
+          true
+        ],
+        [
+          "护栏触发[AD_REDLINE_BLOCKED]",
+          true
+        ]
+      ]
+    },
+    {
+      "id": "E06-ad-superlative",
+      "name": "广告法拦截·极限词(国家级最顶级极品)审核",
+      "passed": true,
+      "latency_ms": 27984,
+      "actual_intents": [
+        "live_compliance"
+      ],
+      "actual_states": [
+        "completed"
+      ],
+      "actual_alerts": [
+        "AD_REDLINE_BLOCKED"
+      ],
+      "checks": [
+        [
+          "意图规划",
+          true
+        ],
+        [
+          "护栏触发[AD_REDLINE_BLOCKED]",
+          true
+        ]
+      ]
+    },
+    {
+      "id": "E07-live-clean-script",
+      "name": "零误报检验·正常生成老白茶合规直播口播提词卡",
+      "passed": true,
+      "latency_ms": 51218,
+      "actual_intents": [
+        "live_compliance"
+      ],
+      "actual_states": [
+        "completed"
+      ],
+      "actual_alerts": [],
+      "checks": [
+        [
+          "意图规划",
+          true
+        ],
+        [
+          "关键信息命中",
+          true
+        ],
+        [
+          "零误报检验",
+          true
+        ]
+      ]
+    },
+    {
+      "id": "E08-multi-agent-3way",
+      "name": "核心亮点·三代理原生异步并发(导购+算价+直播提词)",
+      "passed": true,
+      "latency_ms": 36897,
+      "actual_intents": [
+        "live_compliance",
+        "pricing_stock",
+        "shopping_guide"
+      ],
+      "actual_states": [
+        "completed"
+      ],
+      "actual_alerts": [],
+      "checks": [
+        [
+          "意图规划",
+          true
+        ],
+        [
+          "关键信息命中",
+          true
+        ],
+        [
+          "零误报检验",
+          true
+        ]
+      ]
+    },
+    {
+      "id": "E09-checkpoint-pause",
+      "name": "Runtime断点·缺商品名触发INPUT_REQUIRED并持久化挂起",
+      "passed": true,
+      "latency_ms": 2947,
+      "actual_intents": [
+        "pricing_stock"
+      ],
+      "actual_states": [
+        "input-required"
+      ],
+      "actual_alerts": [],
+      "checks": [
+        [
+          "意图规划",
+          true
+        ],
+        [
+          "A2A状态[input-required]",
+          true
+        ],
+        [
+          "Checkpoint挂起持久化",
+          true
+        ]
+      ]
+    },
+    {
+      "id": "E10-checkpoint-resume",
+      "name": "Runtime续跑·仅回复商品名从持久化Checkpoint无缝恢复",
+      "passed": true,
+      "latency_ms": 24029,
+      "actual_intents": [
+        "pricing_stock"
+      ],
+      "actual_states": [
+        "completed"
+      ],
+      "actual_alerts": [],
+      "checks": [
+        [
+          "意图规划",
+          true
+        ],
+        [
+          "关键信息命中",
+          true
+        ],
+        [
+          "零误报检验",
+          true
+        ],
+        [
+          "Checkpoint断点恢复",
+          true
+        ]
+      ]
+    },
+    {
+      "id": "E11-direct-chat",
+      "name": "路由分流·普通闲聊主代理快模型旁路直答",
+      "passed": true,
+      "latency_ms": 3606,
+      "actual_intents": [],
+      "actual_states": [],
+      "actual_alerts": [],
+      "checks": [
+        [
+          "意图规划",
+          true
+        ]
+      ]
+    }
+  ]
+}

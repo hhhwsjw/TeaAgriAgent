@@ -1,16 +1,17 @@
 """
-Web 接口层：FastAPI 后端服务（端口 :8000）
+Web 接口层：FastAPI 异步后端服务（端口 :8000）
 能力：
-  1. 托管 static/ 目录下的 HTML5 + CSS3 + ES6 JS 前端页面；
-  2. POST /api/chat/stream —— SSE 实时流式对话（Planning -> 逐专员完成推送 -> 打字机逐字回复）；
-  3. POST /api/chat        —— 同步 JSON 对话接口（供自动化评测与外部系统调用，支持图片 base64）；
-  4. GET  /api/health      —— 实时探测全部 6 个 A2A/MCP 微服务在线状态；
-  5. POST /api/clear       —— 清空当前会话短期多轮记忆。
+  1. 托管 static/ 目录下的 AI 导购 & 直播助播双模式可视化工作台；
+  2. POST /api/chat/stream  —— 原生异步 SSE 实时流式推送（Checkpoint -> Planning -> A2A 专员逐卡点亮 -> 护栏告警 -> 流式合成）；
+  3. POST /api/chat         —— 异步 JSON 接口（供自动化 Eval Harness 与压测基准调用）；
+  4. GET  /api/health       —— 实时探测全部 9 个微服务（AI 网关 / MCP 网关 / 3 MCP / 3 A2A / 存储与缓存状态）；
+  5. GET  /api/metrics      —— 聚合 AI Gateway、MCP Gateway 与 Runtime 轨迹的可观测性大盘数据；
+  6. POST /api/clear        —— 清空 MySQL 中指定会话的短期记忆与挂起断点。
 """
 
 import json
 import os
-import requests
+import httpx
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,12 +21,12 @@ from pydantic import BaseModel
 
 from config import Config
 from create_logger import get_logger
-from core.orchestrator import TeaAgriOrchestrator
+from runtime.engine import TeaCommerceRuntime
 
 conf = Config()
 logger = get_logger("APIServer")
 
-app = FastAPI(title="茶农智脑 TeaAgriAgent API v2", version="2.0.0")
+app = FastAPI(title="茶源智播 TeaCommerce-Agent API v3", version="3.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -33,7 +34,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-orchestrator = TeaAgriOrchestrator()
+runtime = TeaCommerceRuntime()
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 if os.path.isdir(STATIC_DIR):
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -42,72 +43,97 @@ if os.path.isdir(STATIC_DIR):
 class ChatRequest(BaseModel):
     message: str
     session_id: str = "default"
-    image_base64: str = ""
-    image_filename: str = ""
+    scene_mode: str = "guide"  # "guide" | "live"
 
 
 class ClearRequest(BaseModel):
     session_id: str = "default"
 
 
-def _probe_url(url: str) -> bool:
+async def _probe_json(client: httpx.AsyncClient, url: str):
     try:
-        resp = requests.get(url, timeout=1.5)
-        return resp.status_code == 200
+        resp = await client.get(url, timeout=1.8)
+        if resp.status_code == 200:
+            return True, resp.json()
     except Exception:
-        return False
+        pass
+    return False, {}
 
 
 @app.get("/")
-def serve_index():
+async def serve_index():
     return FileResponse(os.path.join(STATIC_DIR, "index.html"))
 
 
 @app.get("/api/health")
-def health_check():
-    services = []
-    for agent_name, meta in conf.agent_registry.items():
-        a2a_ok = _probe_url(f"{meta['url']}/agent.json")
-        mcp_ok = _probe_url(f"http://127.0.0.1:{meta['mcp_port']}/tools")
-        services.append(
-            {
-                "agent_name": agent_name,
-                "display_name": meta["display_name"],
-                "role": meta["role"],
-                "a2a_port": meta["port"],
-                "mcp_port": meta["mcp_port"],
-                "a2a_online": a2a_ok,
-                "mcp_online": mcp_ok,
-            }
-        )
-    all_ok = all(s["a2a_online"] and s["mcp_online"] for s in services)
-    return {"status": "healthy" if all_ok else "degraded", "services": services}
+async def health_check():
+    async with httpx.AsyncClient() as client:
+        ai_ok, ai_info = await _probe_json(client, f"{conf.ai_gateway_url}/health")
+        mcp_gw_ok, mcp_gw_info = await _probe_json(client, f"{conf.mcp_gateway_url}/health")
+
+        services = []
+        for agent_name, meta in conf.agent_registry.items():
+            a2a_ok, _ = await _probe_json(client, f"{meta['url']}/agent.json")
+            mcp_ok, _ = await _probe_json(client, f"http://127.0.0.1:{meta['mcp_port']}/health")
+            services.append(
+                {
+                    "agent_name": agent_name,
+                    "display_name": meta["display_name"],
+                    "role": meta["role"],
+                    "a2a_port": meta["port"],
+                    "mcp_port": meta["mcp_port"],
+                    "a2a_online": a2a_ok,
+                    "mcp_online": mcp_ok,
+                }
+            )
+
+    all_ok = ai_ok and mcp_gw_ok and all(s["a2a_online"] and s["mcp_online"] for s in services)
+    return {
+        "status": "healthy" if all_ok else "degraded",
+        "version": "3.0.0",
+        "storage": runtime.store.db.status_info(),
+        "gateways": {
+            "ai_gateway": {"port": conf.ai_gateway_port, "online": ai_ok, "detail": ai_info},
+            "mcp_gateway": {"port": conf.mcp_gateway_port, "online": mcp_gw_ok, "detail": mcp_gw_info},
+        },
+        "services": services,
+    }
+
+
+@app.get("/api/metrics")
+async def metrics_dashboard():
+    async with httpx.AsyncClient() as client:
+        _, ai_metrics = await _probe_json(client, f"{conf.ai_gateway_url}/metrics")
+        _, mcp_metrics = await _probe_json(client, f"{conf.mcp_gateway_url}/gateway/metrics")
+    return {
+        "storage": runtime.store.db.status_info(),
+        "ai_gateway": ai_metrics,
+        "mcp_gateway": mcp_metrics,
+        "recent_trajectories": runtime.store.list_trajectories(limit=10),
+    }
 
 
 @app.post("/api/chat")
-def chat_endpoint(req: ChatRequest):
-    if not req.message.strip() and not req.image_base64:
-        return {"reply": "请输入您的茶园农事问题或上传茶树叶片照片。", "trace": {"agents": [], "safety_alerts": []}}
-    query = req.message.strip() or "请帮我诊断这张茶树叶片照片的病虫害并给出绿色防控建议。"
-    return orchestrator.handle_query(
-        query,
+async def chat_endpoint(req: ChatRequest):
+    if not req.message.strip():
+        return {"reply": "请输入您的购茶咨询或直播间弹幕/话术。", "trace": {"agents": [], "safety_alerts": []}}
+    return await runtime.handle_query(
+        user_input=req.message.strip(),
         session_id=req.session_id,
-        image_base64=req.image_base64,
-        image_filename=req.image_filename,
+        scene_mode=req.scene_mode,
     )
 
 
 @app.post("/api/chat/stream")
-def chat_stream_endpoint(req: ChatRequest):
-    query = req.message.strip() or "请帮我诊断这张茶树叶片照片的病虫害并给出绿色防控建议。"
+async def chat_stream_endpoint(req: ChatRequest):
+    query = req.message.strip() or "你好，请介绍一下茶源智播的功能。"
 
-    def event_generator():
+    async def event_generator():
         try:
-            for item in orchestrator.stream_query(
+            async for item in runtime.stream_query(
                 user_input=query,
                 session_id=req.session_id,
-                image_base64=req.image_base64,
-                image_filename=req.image_filename,
+                scene_mode=req.scene_mode,
             ):
                 payload = json.dumps(item["data"], ensure_ascii=False)
                 yield f"event: {item['event']}\ndata: {payload}\n\n"
@@ -124,11 +150,11 @@ def chat_stream_endpoint(req: ChatRequest):
 
 
 @app.post("/api/clear")
-def clear_endpoint(req: ClearRequest):
-    orchestrator.clear_memory(req.session_id)
-    return {"ok": True, "message": "已清空当前会话短期记忆"}
+async def clear_endpoint(req: ClearRequest):
+    runtime.clear_session(req.session_id)
+    return {"ok": True, "message": "已清空当前会话持久化记忆与挂起断点"}
 
 
 if __name__ == "__main__":
-    logger.info(f"茶农智脑 Web 服务 v2 启动 -> http://{conf.api_host}:{conf.api_port}")
+    logger.info(f"茶源智播 Web & Runtime 服务 v3 启动 -> http://{conf.api_host}:{conf.api_port}")
     uvicorn.run(app, host=conf.api_host, port=conf.api_port)

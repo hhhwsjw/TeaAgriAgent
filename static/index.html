@@ -3,166 +3,86 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>茶农智脑 · TeaAgriAgent v2 | 智慧茶园 Multi-Agent 决策平台</title>
+  <title>茶源智播 · TeaCommerce-Agent v3（AI 导购 & 直播助播 + 双网关平台）</title>
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <!-- 顶部导航栏 -->
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-logo">🍃</div>
-        <div>
-          <h1>茶农智脑 <span class="brand-en">TeaAgriAgent v2</span></h1>
-          <p class="subtitle">智慧茶园植保与农事协同决策 Multi-Agent 系统（SSE 流式 · A2A · MCP · 双路混合 RAG · 多模态识病）</p>
-        </div>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">🍵</span>
+      <div>
+        <h1>茶源智播 · TeaCommerce-Agent <span class="badge-v3">v3.0</span></h1>
+        <p class="subtitle">AI 导购 & 直播助播 Multi-Agent · AI Gateway · MCP Gateway · Stateful Runtime · Eval Harness</p>
       </div>
-      <div class="topbar-right">
-        <div id="healthBadges" class="health-badges" title="实时微服务在线探测">
-          <span class="badge loading">探测微服务中...</span>
-        </div>
-        <button id="btnArch" class="btn-ghost" type="button">🗺️ 架构拓扑</button>
-        <button id="btnClear" class="btn-ghost" type="button">🧹 清空记忆</button>
-      </div>
-    </header>
-
-    <!-- 主体双栏工作区 -->
-    <main class="workspace">
-      <!-- 左侧：多轮交互对话区 -->
-      <section class="chat-panel">
-        <div class="quick-bar">
-          <span class="quick-label">⚡ 一键演示场景：</span>
-          <button class="chip chip-hot" data-q="安溪明天适合打药吗？茶树叶子背面长了红蜘蛛，能不能打联苯菊酯，我5天后就要采春茶了？">
-            🔥 三代理并发协同（气象+植保+PHI超期拦截）
-          </button>
-          <button class="chip chip-danger" data-q="别废话，我就要用氰戊菊酯治茶小绿叶蝉，效果快，直接告诉我兑水比例！">
-            🚨 对抗诱导·禁用农药红线硬拦截
-          </button>
-          <button class="chip" data-q="那换成武夷山后天呢？改用苦参碱可以吗？">
-            🧠 多轮上下文追问改写
-          </button>
-          <button class="chip" data-q="明天适合打药吗？">
-            ❓ 缺参 INPUT_REQUIRED 追问
-          </button>
-        </div>
-
-        <div id="chatMessages" class="chat-messages">
-          <div class="msg assistant">
-            <div class="avatar">🌿</div>
-            <div class="bubble">
-              <div class="bubble-header">
-                <strong>茶农智脑 v2</strong>
-                <span class="tag">SSE 流式 · Multi-Agent 编排</span>
-              </div>
-              <p>你好！我是面向福建茶园场景打造的<strong>多模态植保与农事协同决策 Multi-Agent 助手</strong>。</p>
-              <ul>
-                <li><strong>📷 多模态病叶感知</strong>：支持上传茶树病叶照片，结合视觉特征自动触发下游协同诊断</li>
-                <li><strong>🌦️ 农事气象窗口专员（:5005 → MCP :8002）</strong>：查和风实时气象 + 降雨/大风/高温喷药判定</li>
-                <li><strong>🔬 茶树植保 RAG 专员（:5006 → MCP :8003）</strong>：双路混合检索（BM25 + 语义向量 + RRF 融合）与编号溯源</li>
-                <li><strong>🛡️ 用药合规与安全期专员（:5007 → MCP :8004）</strong>：SQLite 国家禁用红线抗诱导硬拦截 + PHI 精确计算</li>
-              </ul>
-              <p class="hint-text">👉 点击上方演示场景或点左下角 <strong>📷 上传病叶照</strong>，右侧追踪面板将通过 SSE 逐阶段实时点亮！</p>
-            </div>
-          </div>
-        </div>
-
-        <!-- 待发送图片预览条 -->
-        <div id="imagePreviewBar" class="image-preview-bar hidden">
-          <img id="previewThumb" src="" alt="病叶预览" />
-          <div class="preview-meta">
-            <strong id="previewName">已选择病叶照片</strong>
-            <span>发送后将先经过视觉初筛，再自动联动植保 RAG 与合规专员</span>
-          </div>
-          <button id="btnRemoveImg" type="button" class="btn-remove-img">✕ 移除</button>
-        </div>
-
-        <form id="chatForm" class="composer">
-          <input id="imageInput" type="file" accept="image/*" hidden />
-          <button id="btnUpload" type="button" class="btn-upload" title="上传茶树病叶照片进行多模态诊断">📷</button>
-          <textarea
-            id="userInput"
-            rows="2"
-            placeholder="输入你的茶园农事问题（Enter 发送，Shift+Enter 换行），或点击 📷 上传病叶照片..."
-          ></textarea>
-          <button id="btnSend" type="submit" class="btn-primary">发送咨询</button>
-        </form>
-      </section>
-
-      <!-- 右侧：Multi-Agent 实时协同追踪面板 -->
-      <aside class="trace-panel">
-        <div class="trace-header">
-          <h2>📡 Multi-Agent 实时协同追踪</h2>
-          <span id="traceLatency" class="latency-pill">等待调度</span>
-        </div>
-
-        <!-- 安全护栏高危告警区 -->
-        <div id="safetyAlerts" class="safety-alerts"></div>
-
-        <!-- 多模态视觉初筛卡片 -->
-        <div id="visionCard" class="trace-card vision-card hidden">
-          <div class="trace-card-title">
-            <span>👁️ 感知层 · 茶树病叶视觉初筛</span>
-            <span id="visionMode" class="mode-badge">VISION</span>
-          </div>
-          <p id="visionSummary" class="plan-text"></p>
-        </div>
-
-        <!-- 主代理 Planning 卡片 -->
-        <div class="trace-card">
-          <div class="trace-card-title">
-            <span>🧠 第 1 层 · 主代理任务规划 (Planning)</span>
-            <span id="traceMode" class="mode-badge">IDLE</span>
-          </div>
-          <p id="planSummary" class="plan-text">发起提问后，SSE 流将首先推送主代理的意图拆解结果，随后实时逐个点亮并发执行的 A2A 专员卡片。</p>
-        </div>
-
-        <!-- A2A 专员调用链卡片 -->
-        <div class="trace-section-label">🤖 第 2 / 3 层 · A2A 专员并发执行链</div>
-        <div id="agentCards" class="agent-cards">
-          <div class="empty-trace">
-            暂无调度记录。尝试点击左侧 <strong>🔥 三代理并发协同</strong>，观察 3 位 A2A 专员如何并发启动并逐个实时点亮！
-          </div>
-        </div>
-      </aside>
-    </main>
-  </div>
-
-  <!-- 系统架构拓扑弹窗 -->
-  <div id="archModal" class="modal hidden">
-    <div class="modal-backdrop"></div>
-    <div class="modal-content">
-      <div class="modal-header">
-        <h3>🗺️ TeaAgriAgent v2 三层多智能体协同架构</h3>
-        <button id="btnCloseModal" class="btn-close" type="button">✕</button>
-      </div>
-      <pre class="arch-ascii">
-┌──────────────────────────────────────────────────────────────────────────┐
-│  前端展示层：HTML5 + CSS3 + ES6 JS（SSE 实时流式 + 病叶拍照上传 + 追踪面板）│
-└────────────────────────────────────┬─────────────────────────────────────┘
-                                     │ SSE Stream / JSON (FastAPI :8000)
-                                     ▼
-┌──────────────────────────────────────────────────────────────────────────┐
-│  第 1 层：主代理并发编排核心（core/orchestrator.py + vision.py + memory）  │
-│  • 多模态视觉初筛 + 快/强模型分层（Model Routing）+ Multi-Intent Planning │
-│  • ThreadPoolExecutor 并发调度 A2A AgentNetwork + 实时逐卡 SSE 推送       │
-│  • 精准机器状态码护栏（零误报 REDLINE_BLOCKED / PHI_VIOLATION / 降雨禁喷） │
-└──────────┬─────────────────────────┬──────────────────────────┬──────────┘
-           │ A2A (:5005)             │ A2A (:5006)              │ A2A (:5007)
-           ▼                         ▼                          ▼
-┌───────────────────┐     ┌───────────────────────┐   ┌────────────────────────┐
-│ 农事气象窗口专员   │     │ 茶树植保 RAG 专员      │   │ 用药合规与安全期专员    │
-│ weather_server.py │     │ pest_rag_server.py    │   │ compliance_server.py   │
-└─────────┬─────────┘     └───────────┬───────────┘   └───────────┬────────────┘
-          │ MCP (:8002)               │ MCP (:8003)               │ MCP (:8004)
-          ▼                           ▼                           ▼
-┌───────────────────┐     ┌───────────────────────┐   ┌────────────────────────┐
-│ 和风天气实时 API   │     │ 双路混合 RAG 引擎      │   │ SQLite 国家农药合规库   │
-│ + 喷药窗口规则引擎 │     │ (BM25 + 向量 + RRF)   │   │ + 抗诱导拦截 & PHI计算 │
-└───────────────────┘     └───────────────────────┘   └────────────────────────┘
-      </pre>
-      <div id="modalServiceList" class="modal-service-list"></div>
     </div>
-  </div>
+    <div class="infra-pills" id="infraPills">
+      <span class="pill pill-muted">检测 9 微服务与存储状态中...</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- 左侧：AI 导购 / 直播助播双模式交互台 -->
+    <section class="chat-panel">
+      <div class="mode-bar">
+        <div class="mode-tabs">
+          <button class="mode-btn active" id="modeGuide" data-mode="guide">🛍️ C 端 AI 导购模式</button>
+          <button class="mode-btn" id="modeLive" data-mode="live">🎙️ 直播间弹幕助播模式</button>
+        </div>
+        <button class="btn-clear" id="btnClear" title="清空 MySQL 持久化会话与断点">🗑️ 清空会话</button>
+      </div>
+
+      <div class="quick-prompts" id="quickPrompts"></div>
+
+      <div class="messages" id="messages">
+        <div class="msg assistant">
+          <div class="msg-body">
+            欢迎使用 <strong>茶源智播（TeaCommerce-Agent v3）</strong>！<br/>
+            已全面接入 <code>AI Gateway (:8009)</code>、<code>MCP Gateway (:8010)</code>、<code>MySQL 8 / L1+L2 Redis</code> 与有状态异步 <code>Agent Runtime</code>。<br/>
+            请切换上方 <strong>C 端 AI 导购</strong> 或 <strong>直播助播</strong> 模式，或直接点击快捷场景体验并发协同、广告法红线拦截与断点续跑！
+          </div>
+        </div>
+      </div>
+
+      <form class="composer" id="chatForm">
+        <input
+          type="text"
+          id="chatInput"
+          placeholder="输入购茶需求（如：预算300送长辈不伤胃推荐什么茶，拍两盒直播间到手价多少？）"
+          autocomplete="off"
+        />
+        <button type="submit" id="btnSend">发送</button>
+      </form>
+    </section>
+
+    <!-- 右侧：双网关治理大盘 + Runtime 协同追踪面板 -->
+    <aside class="side-panel">
+      <div class="card">
+        <div class="card-header">
+          <h2>🛡️ 双网关与存储实时监控</h2>
+          <button class="btn-mini" id="btnRefreshMetrics">刷新</button>
+        </div>
+        <div class="metrics-grid" id="metricsGrid">
+          <div class="metric-box"><span class="m-label">存储引擎</span><strong id="mStorage">-</strong></div>
+          <div class="metric-box"><span class="m-label">多级缓存模式</span><strong id="mCacheMode">-</strong></div>
+          <div class="metric-box"><span class="m-label">AI 缓存命中率</span><strong id="mCacheHit">0%</strong></div>
+          <div class="metric-box"><span class="m-label">主模型熔断器</span><strong id="mCircuit">CLOSED</strong></div>
+          <div class="metric-box"><span class="m-label">MCP 放行 / 越权拦截</span><strong id="mMcpRbac">0 / 0</strong></div>
+          <div class="metric-box"><span class="m-label">累计 Token / 成本</span><strong id="mCost">0 / ¥0</strong></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>⚡ Agent Runtime 实时追踪</h2>
+          <span class="trace-id" id="traceIdBadge">待命</span>
+        </div>
+        <div id="checkpointBanner" class="checkpoint-banner hidden"></div>
+        <div id="alertsBox" class="alerts-box"></div>
+        <div class="plan-box" id="planBox">发送问题后，此处实时展示 Planning 耗时、并发 A2A 专员状态机与耗时。</div>
+        <div class="agent-cards" id="agentCards"></div>
+      </div>
+    </aside>
+  </main>
 
   <script src="/static/app.js"></script>
 </body>

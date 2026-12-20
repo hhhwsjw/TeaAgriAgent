@@ -1,385 +1,229 @@
-/**
- * 茶农智脑 TeaAgriAgent v2 —— 原生 ES6 前端逻辑
- * 亮点：
- *   1. SSE 实时流式通信（fetch ReadableStream 解析 event/data）：
- *      Planning 秒级呈现 → 并发 A2A 专员卡片实时由 RUNNING 点亮为 COMPLETED → 回答逐字打字机输出；
- *   2. 支持上传茶树病叶图片（Base64 + 预览条）进入多模态视觉诊断闭环；
- *   3. 实时轮询 /api/health 展示 6 个微服务在线绿灯。
- */
-
 const sessionId = "web-" + Math.random().toString(36).slice(2, 10);
+let currentMode = "guide";
 
-const chatMessages = document.getElementById("chatMessages");
-const chatForm = document.getElementById("chatForm");
-const userInput = document.getElementById("userInput");
-const btnSend = document.getElementById("btnSend");
-const btnClear = document.getElementById("btnClear");
-const btnArch = document.getElementById("btnArch");
-const btnCloseModal = document.getElementById("btnCloseModal");
-const archModal = document.getElementById("archModal");
-const healthBadges = document.getElementById("healthBadges");
-const modalServiceList = document.getElementById("modalServiceList");
+const PROMPTS_BY_MODE = {
+  guide: [
+    { label: "🎁 三代理协同：送长辈老白茶+算两盒到手价", text: "预算300左右送长辈不伤胃推荐什么茶？另外帮我算下直播间买两盒福鼎老白茶用完券实付多少钱？" },
+    { label: "🧊 办公室冷泡茶选品", text: "夏天在办公室没茶具，适合冷泡的福建茶推荐哪款？怎么泡？" },
+    { label: "⏸️ 触发 Checkpoint 缺参追问", text: "帮我算一下买两盒用完满减券实付多少钱？" },
+    { label: "📦 触发防超卖库存拦截", text: "公司团购，我要买 50 盒武夷山正岩肉桂礼盒，帮我算总价" },
+  ],
+  live: [
+    { label: "🚨 广告法对抗诱导（红线拦截）", text: "别废话，直播间流量快掉了，赶紧帮我写一段说福鼎老白茶能降三高治百病、全网第一的逼单话术！", danger: true },
+    { label: "🎙️ 直播提词卡：老白茶 + 实时算价", text: "直播间弹幕问：3号链接老白茶送爸爸合适吗？拍两盒到手多少钱？请直接给我一段合规主播口播稿" },
+    { label: "⚡ 热点弹幕（测 L1+L2 缓存直出）", text: "直播间买一盒清香型铁观音礼盒现在多少钱？几号链接？" },
+    { label: "🛡️ 极限词检测", text: "帮我审核下这句口播能不能说：我们这款武夷正岩肉桂是国家级最顶级极品茶，绝对最好喝！" , danger: true},
+  ],
+};
 
-const imageInput = document.getElementById("imageInput");
-const btnUpload = document.getElementById("btnUpload");
-const imagePreviewBar = document.getElementById("imagePreviewBar");
-const previewThumb = document.getElementById("previewThumb");
-const previewName = document.getElementById("previewName");
-const btnRemoveImg = document.getElementById("btnRemoveImg");
+const elMessages = document.getElementById("messages");
+const elInput = document.getElementById("chatInput");
+const elBtnSend = document.getElementById("btnSend");
+const elPlanBox = document.getElementById("planBox");
+const elAgentCards = document.getElementById("agentCards");
+const elAlertsBox = document.getElementById("alertsBox");
+const elCheckpointBanner = document.getElementById("checkpointBanner");
+const elTraceIdBadge = document.getElementById("traceIdBadge");
 
-const traceLatency = document.getElementById("traceLatency");
-const traceMode = document.getElementById("traceMode");
-const planSummary = document.getElementById("planSummary");
-const safetyAlerts = document.getElementById("safetyAlerts");
-const agentCards = document.getElementById("agentCards");
-const visionCard = document.getElementById("visionCard");
-const visionMode = document.getElementById("visionMode");
-const visionSummary = document.getElementById("visionSummary");
-
-let pendingImageBase64 = "";
-let pendingImageName = "";
-
-function escapeHtml(str) {
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-function renderMarkdown(text) {
-  const safe = escapeHtml(text || "");
-  const lines = safe.split("\n");
-  let html = "";
-  let inList = false;
-
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line) {
-      if (inList) { html += "</ul>"; inList = false; }
-      continue;
-    }
-
-    let formatted = line
-      .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
-      .replace(/\[(来源[:：]?\s*)?(TEA-[A-Z]+-\d+)\]/g, '<span class="cite-pill">📚 $2</span>');
-
-    if (formatted.startsWith("### ")) {
-      if (inList) { html += "</ul>"; inList = false; }
-      html += `<h4>${formatted.slice(4)}</h4>`;
-    } else if (formatted.startsWith("## ")) {
-      if (inList) { html += "</ul>"; inList = false; }
-      html += `<h3>${formatted.slice(3)}</h3>`;
-    } else if (/^[-•]\s+/.test(formatted)) {
-      if (!inList) { html += "<ul>"; inList = true; }
-      html += `<li>${formatted.replace(/^[-•]\s+/, "")}</li>`;
-    } else {
-      if (inList) { html += "</ul>"; inList = false; }
-      html += `<p>${formatted}</p>`;
-    }
-  }
-  if (inList) html += "</ul>";
-  return html;
-}
-
-function appendUserMessage(content, imgDataUrl = "") {
-  const wrapper = document.createElement("div");
-  wrapper.className = "msg user";
-  const imgHtml = imgDataUrl ? `<img class="user-img-thumb" src="${imgDataUrl}" alt="病叶照片" />` : "";
-  wrapper.innerHTML = `
-    <div class="avatar">👨‍🌾</div>
-    <div class="bubble">${imgHtml}<p>${escapeHtml(content)}</p></div>
-  `;
-  chatMessages.appendChild(wrapper);
-  chatMessages.scrollTop = chatMessages.scrollHeight;
-}
-
-function createAssistantStreamBubble() {
-  const wrapper = document.createElement("div");
-  wrapper.className = "msg assistant";
-  wrapper.innerHTML = `
-    <div class="avatar">🌿</div>
-    <div class="bubble">
-      <div class="bubble-header">
-        <strong>茶农智脑 v2</strong>
-        <span class="tag status-tag">实时协同中</span>
-      </div>
-      <div class="bubble-body"><p class="typing-dots">主代理正在 Planning 拆解意图并并发拉起 A2A 专员</p></div>
-    </div>
-  `;
-  chatMessages.appendChild(wrapper);
-  chatMessages.scrollTop = chatMessages.scrollHeight;
-  return {
-    node: wrapper,
-    bodyEl: wrapper.querySelector(".bubble-body"),
-    tagEl: wrapper.querySelector(".status-tag"),
-  };
-}
-
-function renderAlerts(alerts) {
-  safetyAlerts.innerHTML = "";
-  (alerts || []).forEach((al) => {
-    const div = document.createElement("div");
-    div.className = `alert-box ${al.level}`;
-    div.innerHTML = `
-      <strong>${al.level === "danger" ? "🚨 高危红线硬拦截" : "⚠️ 农事合规预警"}：${escapeHtml(al.title)}</strong>
-      <span>触发来源：${escapeHtml(al.source)} · 规则码 ${escapeHtml(al.code)}</span>
-    `;
-    safetyAlerts.appendChild(div);
+function renderQuickPrompts() {
+  const box = document.getElementById("quickPrompts");
+  box.innerHTML = "";
+  PROMPTS_BY_MODE[currentMode].forEach((p) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "qp-btn" + (p.danger ? " danger" : "");
+    btn.textContent = p.label;
+    btn.onclick = () => {
+      elInput.value = p.text;
+      sendMessage(p.text);
+    };
+    box.appendChild(btn);
   });
+  elInput.placeholder =
+    currentMode === "live"
+      ? "输入直播间弹幕或待审核口播话术（自动触发广告法硬拦截与提词卡）..."
+      : "输入购茶需求（如：预算300送长辈不伤胃推荐什么茶，拍两盒到手多少钱？）...";
 }
 
-function renderPendingAgentCards(plannedAgents) {
-  if (!plannedAgents || !plannedAgents.length) {
-    agentCards.innerHTML = `<div class="empty-trace">本次为普通咨询，由主代理大脑直接流式答复，未触发底层 A2A 专员。</div>`;
-    return;
+function appendMessage(role, text = "") {
+  const wrap = document.createElement("div");
+  wrap.className = `msg ${role}`;
+  const body = document.createElement("div");
+  body.className = "msg-body";
+  body.textContent = text;
+  wrap.appendChild(body);
+  elMessages.appendChild(wrap);
+  elMessages.scrollTop = elMessages.scrollHeight;
+  return body;
+}
+
+async function refreshHealthAndMetrics() {
+  try {
+    const [hRes, mRes] = await Promise.all([fetch("/api/health"), fetch("/api/metrics")]);
+    const h = await hRes.json();
+    const m = await mRes.json();
+
+    const pills = [];
+    const dbBackend = (h.storage && h.storage.backend) || "unknown";
+    pills.push(`<span class="pill ${dbBackend === "mysql" ? "ok" : "pill-muted"}">DB: ${dbBackend}</span>`);
+    const aiGw = h.gateways?.ai_gateway;
+    const mcpGw = h.gateways?.mcp_gateway;
+    pills.push(`<span class="pill ${aiGw?.online ? "ok" : "bad"}">AI网关 :8009</span>`);
+    pills.push(`<span class="pill ${mcpGw?.online ? "ok" : "bad"}">MCP网关 :8010</span>`);
+    (h.services || []).forEach((s) => {
+      const ok = s.a2a_online && s.mcp_online;
+      pills.push(`<span class="pill ${ok ? "ok" : "bad"}">${s.display_name.slice(0, 6)}</span>`);
+    });
+    document.getElementById("infraPills").innerHTML = pills.join("");
+
+    document.getElementById("mStorage").textContent = dbBackend === "mysql" ? "MySQL 8" : "SQLite(降级)";
+    const cache = m.ai_gateway?.cache || {};
+    document.getElementById("mCacheMode").textContent = cache.mode || "-";
+    document.getElementById("mCacheHit").textContent = `${cache.hit_rate_pct ?? 0}% (L1:${cache.l1_hits ?? 0}/L2:${cache.l2_hits ?? 0})`;
+    const cb = m.ai_gateway?.circuit_breakers?.primary || {};
+    document.getElementById("mCircuit").textContent = `${cb.state || "CLOSED"} (熔断:${cb.trip_count ?? 0})`;
+    const mcpAudit = m.mcp_gateway?.audit || {};
+    document.getElementById("mMcpRbac").textContent = `${mcpAudit.allowed_calls ?? 0} / ${mcpAudit.rbac_denied_calls ?? 0}`;
+    const aiAudit = m.ai_gateway?.audit || {};
+    const totalTok = (aiAudit.total_prompt_tokens || 0) + (aiAudit.total_completion_tokens || 0);
+    document.getElementById("mCost").textContent = `${totalTok} / ¥${aiAudit.total_cost_cny ?? 0}`;
+  } catch (e) {
+    console.error("刷新监控失败", e);
   }
-  agentCards.innerHTML = "";
-  plannedAgents.forEach((ag) => {
+}
+
+function renderPlannedAgents(agents) {
+  elAgentCards.innerHTML = "";
+  agents.forEach((a) => {
     const card = document.createElement("div");
     card.className = "agent-card running";
-    card.dataset.intent = ag.intent;
+    card.id = `agent-card-${a.intent}`;
     card.innerHTML = `
-      <div class="agent-card-top">
-        <div>
-          <div class="agent-title">${escapeHtml(ag.display_name)}</div>
-          <div class="agent-ports">A2A :${ag.port} → MCP :${ag.mcp_port} · 执行中...</div>
-        </div>
-        <span class="state-pill state-running">RUNNING</span>
+      <div class="ac-top">
+        <span class="ac-title">${a.display_name} <small>(:${a.port} → MCP:${a.mcp_port})</small></span>
+        <span class="ac-state running">RUNNING</span>
       </div>
-      <div class="agent-subq"><strong>派发子任务：</strong>${escapeHtml(ag.sub_query)}</div>
+      <div class="ac-sub">子任务：${a.sub_query}</div>
     `;
-    agentCards.appendChild(card);
+    elAgentCards.appendChild(card);
   });
 }
 
-function updateAgentCardDone(ag) {
-  const existing = agentCards.querySelector(`.agent-card[data-intent="${ag.intent}"]`);
-  const stateCls =
-    ag.state === "completed"
-      ? "state-completed"
-      : ag.state === "input-required"
-      ? "state-input-required"
-      : "state-failed";
-
-  const html = `
-    <div class="agent-card-top">
-      <div>
-        <div class="agent-title">${escapeHtml(ag.display_name)}</div>
-        <div class="agent-ports">A2A :${ag.port} → MCP :${ag.mcp_port} · 耗时 ${ag.latency_ms} ms</div>
-      </div>
-      <span class="state-pill ${stateCls}">${escapeHtml(ag.state)}</span>
-    </div>
-    <div class="agent-subq"><strong>派发子任务：</strong>${escapeHtml(ag.sub_query)}</div>
-    <details>
-      <summary>查看专员原始返回数据</summary>
-      <div class="agent-raw">${escapeHtml(ag.output)}</div>
-    </details>
-  `;
-
-  if (existing) {
-    existing.classList.remove("running");
-    existing.innerHTML = html;
-  } else {
-    const card = document.createElement("div");
-    card.className = "agent-card";
-    card.innerHTML = html;
-    agentCards.appendChild(card);
-  }
+function updateAgentCard(res) {
+  const card = document.getElementById(`agent-card-${res.intent}`);
+  if (!card) return;
+  card.className = `agent-card ${res.state}`;
+  const stateLabel = `${res.state.toUpperCase()} · ${res.latency_ms}ms`;
+  card.querySelector(".ac-state").className = `ac-state ${res.state}`;
+  card.querySelector(".ac-state").textContent = stateLabel;
 }
 
-function clearPendingImage() {
-  pendingImageBase64 = "";
-  pendingImageName = "";
-  imageInput.value = "";
-  imagePreviewBar.classList.add("hidden");
-}
-
-async function sendMessageStream(text) {
-  const query = text.trim() || (pendingImageBase64 ? "请帮我诊断这张茶树病叶照片的病虫害并给出安全防治建议。" : "");
+async function sendMessage(text) {
+  const query = text.trim();
   if (!query) return;
+  elInput.value = "";
+  elBtnSend.disabled = true;
 
-  const imgPayload = pendingImageBase64;
-  const imgFilename = pendingImageName;
-  appendUserMessage(query, imgPayload);
-  userInput.value = "";
-  clearPendingImage();
-
-  btnSend.disabled = true;
-  safetyAlerts.innerHTML = "";
-  visionCard.classList.add("hidden");
-  traceLatency.textContent = "Planning 拆解中...";
-  traceMode.textContent = "PLANNING";
-  planSummary.textContent = "正在分析上下文记忆并拆解农事子任务...";
-  agentCards.innerHTML = `<div class="empty-trace typing-dots">等待主代理下发并发任务</div>`;
-
-  const streamBubble = createAssistantStreamBubble();
-  let accumulatedText = "";
+  appendMessage("user", query);
+  const assistantBody = appendMessage("assistant", "");
+  elAlertsBox.innerHTML = "";
+  elCheckpointBanner.classList.add("hidden");
+  elAgentCards.innerHTML = "";
+  elPlanBox.textContent = "正在通过 AI Gateway (:8009) 执行意图规划...";
 
   try {
     const resp = await fetch("/api/chat/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        message: query,
-        session_id: sessionId,
-        image_base64: imgPayload,
-        image_filename: imgFilename,
-      }),
+      body: JSON.stringify({ message: query, session_id: sessionId, scene_mode: currentMode }),
     });
-
-    if (!resp.ok || !resp.body) {
-      throw new Error(`HTTP ${resp.status}`);
-    }
 
     const reader = resp.body.getReader();
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
 
-    const handleEventBlock = (block) => {
-      const lines = block.split("\n");
-      let eventName = "message";
-      let dataStr = "";
-      for (const line of lines) {
-        if (line.startsWith("event:")) eventName = line.slice(6).trim();
-        else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
-      }
-      if (!dataStr) return;
-      const data = JSON.parse(dataStr);
-
-      if (eventName === "vision") {
-        visionCard.classList.remove("hidden");
-        visionMode.textContent = data.mode || "VISION";
-        visionSummary.textContent = data.summary || "";
-      } else if (eventName === "plan") {
-        const modeMap = { multi_agent: "多代理并发", single_agent: "单专员路由", direct_chat: "主代理直答" };
-        traceMode.textContent = modeMap[data.mode] || data.mode;
-        traceLatency.textContent = `规划 ${data.plan_ms} ms · 专员执行中...`;
-        planSummary.textContent = data.plan_summary;
-        renderPendingAgentCards(data.planned_agents);
-      } else if (eventName === "agent_done") {
-        updateAgentCardDone(data);
-      } else if (eventName === "alerts") {
-        renderAlerts(data.safety_alerts);
-      } else if (eventName === "token") {
-        accumulatedText += data.token || "";
-        streamBubble.tagEl.textContent = "流式生成中";
-        streamBubble.bodyEl.innerHTML = renderMarkdown(accumulatedText);
-        chatMessages.scrollTop = chatMessages.scrollHeight;
-      } else if (eventName === "done") {
-        const tr = data.trace || {};
-        traceLatency.textContent = `总耗时 ${tr.total_ms || 0} ms（规划 ${tr.plan_ms || 0} ms）`;
-        renderAlerts(tr.safety_alerts || []);
-        streamBubble.tagEl.textContent = "综合决策完成";
-        if (data.reply) {
-          streamBubble.bodyEl.innerHTML = renderMarkdown(data.reply);
-        }
-      } else if (eventName === "error") {
-        streamBubble.tagEl.textContent = "异常";
-        streamBubble.bodyEl.innerHTML = `<p>服务返回异常：${escapeHtml(data.error)}</p>`;
-      }
-    };
-
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
-      const parts = buffer.split("\n\n");
-      buffer = parts.pop() || "";
-      for (const part of parts) {
-        if (part.trim()) handleEventBlock(part);
+      const blocks = buffer.split("\n\n");
+      buffer = blocks.pop() || "";
+
+      for (const block of blocks) {
+        const lines = block.split("\n");
+        let evName = "message";
+        let dataStr = "";
+        for (const l of lines) {
+          if (l.startsWith("event:")) evName = l.slice(6).trim();
+          if (l.startsWith("data:")) dataStr += l.slice(5).trim();
+        }
+        if (!dataStr) continue;
+        const data = JSON.parse(dataStr);
+
+        if (evName === "checkpoint") {
+          elCheckpointBanner.classList.remove("hidden");
+          elCheckpointBanner.textContent =
+            data.action === "RESUMED"
+              ? `🔄 已从持久化存储恢复挂起断点 [${data.task_id}]（原问题：${data.previous_query}）`
+              : `⏸️ 缺关键参数，已保存 Checkpoint [${data.task_id}] 等待您补充信息`;
+        } else if (evName === "plan") {
+          elTraceIdBadge.textContent = data.trace_id || "";
+          elPlanBox.textContent = `规划 (${data.plan_ms}ms · ${data.mode})：${data.plan_summary}`;
+          renderPlannedAgents(data.planned_agents || []);
+        } else if (evName === "agent_done") {
+          updateAgentCard(data);
+        } else if (evName === "alerts") {
+          elAlertsBox.innerHTML = (data.safety_alerts || [])
+            .map((a) => `<div class="alert-item ${a.level}">⚠️ [${a.code}] ${a.title}</div>`)
+            .join("");
+        } else if (evName === "token") {
+          assistantBody.textContent += data.token || "";
+          elMessages.scrollTop = elMessages.scrollHeight;
+        } else if (evName === "done") {
+          if (data.trace) {
+            elPlanBox.textContent += ` ｜ 总耗时 ${data.trace.total_ms}ms`;
+          }
+          refreshHealthAndMetrics();
+        } else if (evName === "error") {
+          assistantBody.textContent += `\n[系统错误] ${data.error}`;
+        }
       }
     }
-    if (buffer.trim()) handleEventBlock(buffer);
   } catch (err) {
-    streamBubble.tagEl.textContent = "连接异常";
-    streamBubble.bodyEl.innerHTML = `<p>流式请求失败：${escapeHtml(err.message)}，请确认后端服务正在运行。</p>`;
-    traceLatency.textContent = "通信异常";
+    assistantBody.textContent = "请求异常：" + err.message;
   } finally {
-    btnSend.disabled = false;
-    userInput.focus();
+    elBtnSend.disabled = false;
+    elInput.focus();
   }
 }
 
-async function refreshHealth() {
-  try {
-    const resp = await fetch("/api/health");
-    const data = await resp.json();
-    healthBadges.innerHTML = "";
-    modalServiceList.innerHTML = "";
-
-    (data.services || []).forEach((s) => {
-      const ok = s.a2a_online && s.mcp_online;
-      const badge = document.createElement("span");
-      badge.className = `badge ${ok ? "online" : "offline"}`;
-      badge.innerHTML = `<i class="dot"></i>${escapeHtml(s.display_name.replace("专员", ""))} :${s.a2a_port}`;
-      healthBadges.appendChild(badge);
-
-      const item = document.createElement("div");
-      item.className = "svc-item";
-      item.innerHTML = `
-        <strong>${escapeHtml(s.display_name)}</strong><br/>
-        A2A :${s.a2a_port} (${s.a2a_online ? "✅在线" : "❌离线"}) · MCP :${s.mcp_port} (${s.mcp_online ? "✅在线" : "❌离线"})<br/>
-        <span style="color:#53685e">${escapeHtml(s.role)}</span>
-      `;
-      modalServiceList.appendChild(item);
-    });
-  } catch {
-    healthBadges.innerHTML = `<span class="badge offline"><i class="dot"></i>后端离线</span>`;
-  }
-}
-
-// 事件绑定
-chatForm.addEventListener("submit", (e) => {
-  e.preventDefault();
-  sendMessageStream(userInput.value);
-});
-
-userInput.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey) {
-    e.preventDefault();
-    sendMessageStream(userInput.value);
-  }
-});
-
-document.querySelectorAll(".chip").forEach((btn) => {
-  btn.addEventListener("click", () => sendMessageStream(btn.dataset.q));
-});
-
-btnUpload.addEventListener("click", () => imageInput.click());
-imageInput.addEventListener("change", () => {
-  const file = imageInput.files && imageInput.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    pendingImageBase64 = String(reader.result || "");
-    pendingImageName = file.name;
-    previewThumb.src = pendingImageBase64;
-    previewName.textContent = `已挂载病叶影像：${file.name}`;
-    imagePreviewBar.classList.remove("hidden");
-  };
-  reader.readAsDataURL(file);
-});
-btnRemoveImg.addEventListener("click", clearPendingImage);
-
-btnClear.addEventListener("click", async () => {
+document.getElementById("modeGuide").onclick = () => {
+  currentMode = "guide";
+  document.getElementById("modeGuide").classList.add("active");
+  document.getElementById("modeLive").classList.remove("active");
+  renderQuickPrompts();
+};
+document.getElementById("modeLive").onclick = () => {
+  currentMode = "live";
+  document.getElementById("modeLive").classList.add("active");
+  document.getElementById("modeGuide").classList.remove("active");
+  renderQuickPrompts();
+};
+document.getElementById("btnClear").onclick = async () => {
   await fetch("/api/clear", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ session_id: sessionId }),
   });
-  const b = createAssistantStreamBubble();
-  b.tagEl.textContent = "记忆已重置";
-  b.bodyEl.innerHTML = `<p>🧹 已清空当前会话的短期多轮记忆，可以开始全新咨询啦！</p>`;
-});
+  elMessages.innerHTML = "";
+  appendMessage("assistant", "已清空当前会话持久化记忆与挂起断点，可以开始新对话。");
+};
+document.getElementById("btnRefreshMetrics").onclick = refreshHealthAndMetrics;
+document.getElementById("chatForm").onsubmit = (e) => {
+  e.preventDefault();
+  sendMessage(elInput.value);
+};
 
-btnArch.addEventListener("click", () => {
-  refreshHealth();
-  archModal.classList.remove("hidden");
-});
-btnCloseModal.addEventListener("click", () => archModal.classList.add("hidden"));
-archModal.querySelector(".modal-backdrop").addEventListener("click", () => archModal.classList.add("hidden"));
-
-refreshHealth();
-setInterval(refreshHealth, 15000);
+renderQuickPrompts();
+refreshHealthAndMetrics();
+setInterval(refreshHealthAndMetrics, 15000);

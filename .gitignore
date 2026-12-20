@@ -4,4 +4,6 @@ __pycache__/
 *.pyc
 logs/
 data/*.db
+data/*.db-*
+dump.rdb
 .DS_Store

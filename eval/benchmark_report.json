@@ -1,0 +1,20 @@
+{
+  "ai_gateway_hot_barrage": {
+    "total_requests": 30,
+    "cold_miss_latency_ms": 1710,
+    "cache_hits": 30,
+    "rate_limited_429": 0,
+    "qps": 124.1,
+    "p50_ms": 126,
+    "p95_ms": 229,
+    "speedup_ratio": 13.6,
+    "token_savings_pct": 100.0
+  },
+  "mcp_gateway_concurrent": {
+    "total_requests": 40,
+    "success_count": 40,
+    "qps": 43.6,
+    "p50_ms": 766,
+    "p95_ms": 913
+  }
+}

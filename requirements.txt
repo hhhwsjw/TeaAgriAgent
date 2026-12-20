@@ -4,6 +4,10 @@ langchain-core==0.3.72
 python-a2a==0.5.4
 fastapi
 uvicorn
+httpx
 requests
 pytz
 python-dotenv
+pymysql
+cryptography
+redis
